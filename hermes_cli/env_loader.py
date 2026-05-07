@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 from dotenv import load_dotenv
+from hermes_cli.openclaw_vault import populate_process_env_from_openclaw_vault
 from utils import atomic_replace
 
 
@@ -171,5 +172,9 @@ def load_hermes_dotenv(
     if project_env_path and project_env_path.exists():
         _load_dotenv_with_fallback(project_env_path, override=not loaded)
         loaded.append(project_env_path)
+
+    # Fill missing Hermes secrets from the local OpenClaw Vault resolver when
+    # this machine has the listener-backed setup configured.
+    populate_process_env_from_openclaw_vault()
 
     return loaded

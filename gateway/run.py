@@ -13210,6 +13210,12 @@ class GatewayRunner:
                 load_dotenv(_env_path, override=True, encoding="latin-1")
             except Exception:
                 pass
+            try:
+                from hermes_cli.openclaw_vault import populate_process_env_from_openclaw_vault
+
+                populate_process_env_from_openclaw_vault()
+            except Exception:
+                pass
 
             try:
                 model, runtime_kwargs = self._resolve_session_agent_runtime(

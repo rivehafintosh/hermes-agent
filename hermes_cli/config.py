@@ -98,6 +98,7 @@ import yaml
 
 from hermes_cli.colors import Colors, color
 from hermes_cli.default_soul import DEFAULT_SOUL_MD
+from hermes_cli.openclaw_vault import overlay_missing_env_vars
 
 
 # =============================================================================
@@ -4115,8 +4116,8 @@ def load_env() -> Dict[str, str]:
             if line and not line.startswith('#') and '=' in line:
                 key, _, value = line.partition('=')
                 env_vars[key.strip()] = value.strip().strip('"\'')
-    
-    return env_vars
+
+    return overlay_missing_env_vars(env_vars)
 
 
 def _sanitize_env_lines(lines: list) -> list:

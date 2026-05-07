@@ -70,6 +70,7 @@ import json
 import logging
 
 from hermes_constants import get_hermes_home, display_hermes_home
+from hermes_cli.openclaw_vault import overlay_missing_env_vars
 import os
 import re
 from enum import Enum
@@ -112,7 +113,7 @@ def load_env() -> Dict[str, str]:
     env_path = get_hermes_home() / ".env"
     env_vars: Dict[str, str] = {}
     if not env_path.exists():
-        return env_vars
+        return overlay_missing_env_vars(env_vars)
 
     with env_path.open(encoding="utf-8") as f:
         for line in f:
@@ -120,7 +121,7 @@ def load_env() -> Dict[str, str]:
             if line and not line.startswith("#") and "=" in line:
                 key, _, value = line.partition("=")
                 env_vars[key.strip()] = value.strip().strip("\"'")
-    return env_vars
+    return overlay_missing_env_vars(env_vars)
 
 
 class SkillReadinessStatus(str, Enum):
@@ -1530,4 +1531,3 @@ registry.register(
     check_fn=check_skills_requirements,
     emoji="📚",
 )
-
