@@ -42,6 +42,7 @@ import httpx
 import yaml
 
 from hermes_cli.config import get_hermes_home, get_config_path, read_raw_config
+from hermes_cli.openclaw_vault import resolve_openclaw_vault_codex_state, write_openclaw_vault_codex_state
 from hermes_constants import OPENROUTER_BASE_URL
 from utils import atomic_replace, atomic_yaml_write, is_truthy_value
 
@@ -1034,6 +1035,10 @@ def unsuppress_credential_source(provider_id: str, source: str) -> bool:
 
 def get_provider_auth_state(provider_id: str) -> Optional[Dict[str, Any]]:
     """Return persisted auth state for a provider, or None."""
+    if (provider_id or "").strip().lower() == "openai-codex":
+        vault_state = resolve_openclaw_vault_codex_state()
+        if vault_state:
+            return vault_state
     auth_store = _load_auth_store()
     return _load_provider_state(auth_store, provider_id)
 
@@ -2232,12 +2237,16 @@ def _read_codex_tokens(*, _lock: bool = True) -> Dict[str, Any]:
     Returns dict with 'tokens' (access_token, refresh_token) and 'last_refresh'.
     Raises AuthError if no Codex tokens are stored.
     """
-    if _lock:
+    vault_state = resolve_openclaw_vault_codex_state()
+    if vault_state:
+        state = vault_state
+    elif _lock:
         with _auth_store_lock():
             auth_store = _load_auth_store()
+            state = _load_provider_state(auth_store, "openai-codex")
     else:
         auth_store = _load_auth_store()
-    state = _load_provider_state(auth_store, "openai-codex")
+        state = _load_provider_state(auth_store, "openai-codex")
     if not state:
         raise AuthError(
             "No Codex credentials stored. Run `hermes auth` to authenticate.",
@@ -2272,6 +2281,8 @@ def _read_codex_tokens(*, _lock: bool = True) -> Dict[str, Any]:
     return {
         "tokens": tokens,
         "last_refresh": state.get("last_refresh"),
+        "auth_mode": state.get("auth_mode"),
+        "account_id": state.get("account_id"),
     }
 
 
@@ -2279,6 +2290,16 @@ def _save_codex_tokens(tokens: Dict[str, str], last_refresh: str = None) -> None
     """Save Codex OAuth tokens to Hermes auth store (~/.hermes/auth.json)."""
     if last_refresh is None:
         last_refresh = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    vault_state = {
+        "tokens": dict(tokens),
+        "last_refresh": last_refresh,
+        "auth_mode": "chatgpt",
+    }
+    try:
+        if write_openclaw_vault_codex_state(vault_state):
+            return
+    except Exception:
+        pass
     with _auth_store_lock():
         auth_store = _load_auth_store()
         state = _load_provider_state(auth_store, "openai-codex") or {}
@@ -2487,9 +2508,10 @@ def resolve_codex_runtime_credentials(
         "provider": "openai-codex",
         "base_url": base_url,
         "api_key": access_token,
-        "source": "hermes-auth-store",
+        "source": "vault" if resolve_openclaw_vault_codex_state() else "hermes-auth-store",
         "last_refresh": data.get("last_refresh"),
-        "auth_mode": "chatgpt",
+        "auth_mode": data.get("auth_mode") or "chatgpt",
+        "account_id": data.get("account_id"),
     }
 
 
@@ -3627,6 +3649,20 @@ def get_codex_auth_status() -> Dict[str, Any]:
     Checks the credential pool first (where `hermes auth` stores credentials),
     then falls back to the legacy provider state.
     """
+    try:
+        creds = resolve_codex_runtime_credentials(refresh_if_expiring=False)
+        if creds.get("source") == "vault":
+            return {
+                "logged_in": True,
+                "auth_store": str(_auth_file_path()),
+                "last_refresh": creds.get("last_refresh"),
+                "auth_mode": creds.get("auth_mode"),
+                "source": creds.get("source"),
+                "api_key": creds.get("api_key"),
+            }
+    except AuthError:
+        pass
+
     # Check credential pool first — this is where `hermes auth` and
     # `hermes model` store device_code tokens.
     try:

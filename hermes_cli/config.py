@@ -98,7 +98,7 @@ import yaml
 
 from hermes_cli.colors import Colors, color
 from hermes_cli.default_soul import DEFAULT_SOUL_MD
-from hermes_cli.openclaw_vault import overlay_missing_env_vars
+from hermes_cli.openclaw_vault import OPENCLAW_VAULT_ENV_MAP, overlay_missing_env_vars
 
 
 # =============================================================================
@@ -4275,6 +4275,16 @@ def save_env_value(key: str, value: str):
     value = value.replace("\n", "").replace("\r", "")
     # API keys / tokens must be ASCII — strip non-ASCII with a warning.
     value = _check_non_ascii_credential(key, value)
+    if key in OPENCLAW_VAULT_ENV_MAP and value.strip():
+        # Vault-backed secrets must not be persisted to ~/.hermes/.env.
+        # Keep the current process usable, but scrub any on-disk copy.
+        remove_env_value(key)
+        os.environ[key] = value
+        print(
+            f"  Skipped saving {key} to ~/.hermes/.env because it is managed through Vault.",
+            file=sys.stderr,
+        )
+        return
     ensure_hermes_home()
     env_path = get_env_path()
 
@@ -4413,6 +4423,15 @@ def save_anthropic_api_key(value: str, save_fn=None):
 
 
 def save_env_value_secure(key: str, value: str) -> Dict[str, Any]:
+    if key in OPENCLAW_VAULT_ENV_MAP and str(value or "").strip():
+        save_env_value(key, value)
+        return {
+            "success": True,
+            "stored_as": key,
+            "validated": False,
+            "persistence": "runtime-only",
+            "reason": "vault-backed",
+        }
     save_env_value(key, value)
     return {
         "success": True,

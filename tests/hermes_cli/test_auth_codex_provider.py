@@ -9,6 +9,13 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
+
+@pytest.fixture(autouse=True)
+def _disable_real_openclaw_vault(monkeypatch):
+    """Keep host Vault credentials from overriding isolated auth-store tests."""
+    monkeypatch.setenv("HERMES_DISABLE_OPENCLAW_VAULT", "1")
+
+
 from hermes_cli.auth import (
     AuthError,
     DEFAULT_CODEX_BASE_URL,
@@ -144,6 +151,23 @@ def test_save_codex_tokens_roundtrip(tmp_path, monkeypatch):
     assert data["tokens"]["refresh_token"] == "rt456"
 
 
+def test_save_codex_tokens_prefers_vault_write(monkeypatch):
+    captured = {}
+
+    def _fake_write(state, *, profile_id="openai-codex:default", timeout_s=10.0):
+        captured["state"] = state
+        captured["profile_id"] = profile_id
+        captured["timeout_s"] = timeout_s
+        return True
+
+    monkeypatch.setattr("hermes_cli.auth.write_openclaw_vault_codex_state", _fake_write)
+
+    _save_codex_tokens({"access_token": "vault-at", "refresh_token": "vault-rt"}, "2026-05-07T00:00:00Z")
+
+    assert captured["state"]["tokens"]["access_token"] == "vault-at"
+    assert captured["state"]["tokens"]["refresh_token"] == "vault-rt"
+
+
 def test_import_codex_cli_tokens(tmp_path, monkeypatch):
     codex_home = tmp_path / "codex-cli"
     codex_home.mkdir(parents=True, exist_ok=True)
@@ -193,6 +217,67 @@ def test_resolve_returns_hermes_auth_store_source(tmp_path, monkeypatch):
     assert creds["source"] == "hermes-auth-store"
     assert creds["provider"] == "openai-codex"
     assert creds["base_url"] == DEFAULT_CODEX_BASE_URL
+
+
+def test_read_codex_tokens_prefers_vault_overlay(monkeypatch):
+    monkeypatch.setattr(
+        "hermes_cli.auth.resolve_openclaw_vault_codex_state",
+        lambda: {
+            "tokens": {
+                "access_token": "vault-access",
+                "refresh_token": "vault-refresh",
+                "id_token": "vault-id",
+            },
+            "account_id": "vault-account",
+            "last_refresh": "2026-05-07T00:00:00Z",
+            "auth_mode": "chatgpt",
+        },
+    )
+
+    data = _read_codex_tokens()
+
+    assert data["tokens"]["access_token"] == "vault-access"
+    assert data["tokens"]["refresh_token"] == "vault-refresh"
+    assert data["account_id"] == "vault-account"
+    assert data["auth_mode"] == "chatgpt"
+
+
+def test_resolve_codex_runtime_credentials_uses_vault_source(monkeypatch):
+    monkeypatch.setattr(
+        "hermes_cli.auth.resolve_openclaw_vault_codex_state",
+        lambda: {
+            "tokens": {
+                "access_token": "vault-access",
+                "refresh_token": "vault-refresh",
+            },
+            "last_refresh": "2026-05-07T00:00:00Z",
+            "auth_mode": "chatgpt",
+        },
+    )
+
+    creds = resolve_codex_runtime_credentials(refresh_if_expiring=False)
+
+    assert creds["api_key"] == "vault-access"
+    assert creds["source"] == "vault"
+    assert creds["auth_mode"] == "chatgpt"
+
+
+def test_get_provider_auth_state_prefers_vault_for_codex(monkeypatch):
+    monkeypatch.setattr(
+        "hermes_cli.auth.resolve_openclaw_vault_codex_state",
+        lambda: {
+            "tokens": {
+                "access_token": "vault-access",
+                "refresh_token": "vault-refresh",
+            },
+            "last_refresh": "2026-05-07T00:00:00Z",
+        },
+    )
+
+    state = get_provider_auth_state("openai-codex")
+
+    assert state is not None
+    assert state["tokens"]["access_token"] == "vault-access"
 
 
 class _StubHTTPResponse:
